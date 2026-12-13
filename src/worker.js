@@ -410,6 +410,7 @@ async function handleChildConnect(request, env) {
           ok: true,
           id: result.id,
           domains: result.domains,
+          peersSynced: result.peersSynced ?? 0,
           registeredAt: result.registeredAt,
         }
       : { ok: true },

@@ -928,4 +928,17 @@ test("NODE_URL 与 HUB_URL 支持直接填纯域名（自动补 https://），�
     );
     assert.equal(badRes.status, 503, `should reject ${bad}`);
   }
+
+  // 防假阳性：总控返回非 JSON（如 200 HTML）绝不能误报 ok:true，且 5 秒内连续刷新失败的 /api/connect 不能误报 ok:true
+  resetNodeCaches();
+  const htmlHubEnv = {
+    ...envChild,
+    __fetch: async () => new Response("<html>not tempmail</html>", { status: 200 }),
+  };
+  const firstFail = await worker.fetch(new Request("https://child-node.org/api/connect"), htmlHubEnv);
+  assert.equal(firstFail.status, 503);
+  assert.equal((await firstFail.json()).ok, false);
+  const secondThrottled = await worker.fetch(new Request("https://child-node.org/api/connect"), htmlHubEnv);
+  assert.equal(secondThrottled.status, 503);
+  assert.equal((await secondThrottled.json()).ok, false);
 });

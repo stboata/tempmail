@@ -292,6 +292,7 @@ async function syncReceivedPeers(env, peers, selfId, selfUrl, requestUrl, now) {
     Boolean(requestUrl && isLocalHost(new URL(requestUrl).hostname)) ||
     String(selfUrl || "").startsWith("http://localhost") ||
     String(selfUrl || "").startsWith("http://127.0.0.1");
+  let synced = 0;
   for (const peer of peers) {
     if (!peer || typeof peer !== "object") continue;
     try {
@@ -306,10 +307,12 @@ async function syncReceivedPeers(env, peers, selfId, selfUrl, requestUrl, now) {
           ? Math.min(now, Number(peer.lastSeenAt))
           : now;
       await upsertClusterNode(env, { id, url, apiKey, domains, now: seenAt });
+      synced++;
     } catch {
       /* 忽略无效节点记录 */
     }
   }
+  return synced;
 }
 
 async function postRegistrationTo(targetUrl, payload, cKey, env) {
@@ -341,11 +344,16 @@ async function postRegistrationTo(targetUrl, payload, cKey, env) {
       }
       throw new Error(msg);
     }
+    let data;
     try {
-      return await response.json();
+      data = await response.json();
     } catch {
-      return { ok: true };
+      throw new Error("HUB_INVALID_RESPONSE");
     }
+    if (!data || data.ok !== true) {
+      throw new Error(data?.error?.message || "HUB_INVALID_RESPONSE");
+    }
+    return data;
   } finally {
     clearTimeout(timer);
   }
@@ -358,7 +366,8 @@ export async function registerWithHub(
   if (!isChildConfigured(env)) return { configured: false, ok: false };
   const now = Date.now();
   if (manual && now - lastConnectAttempt < MANUAL_CONNECT_THROTTLE_MS) {
-    return { configured: true, ok: true, throttled: true };
+    const ok = Boolean(lastRegistration.at && !lastRegistration.error);
+    return { configured: true, ok, throttled: true, error: lastRegistration.error || "" };
   }
   if (manual) lastConnectAttempt = now;
 
@@ -394,8 +403,10 @@ export async function registerWithHub(
   const payload = { id, url: nodeUrl, apiKey: key, domains };
   try {
     const data = await postRegistrationTo(hubUrl, payload, cKey, env);
+    let peersSynced = 0;
     if (Array.isArray(data?.peers) && data.peers.length) {
-      await syncReceivedPeers(env, data.peers, id, nodeUrl, requestUrl, Date.now());
+      peersSynced =
+        (await syncReceivedPeers(env, data.peers, id, nodeUrl, requestUrl, Date.now())) || 0;
     }
     lastRegistration = { fingerprint, at: Date.now(), error: "" };
     return {
@@ -403,6 +414,7 @@ export async function registerWithHub(
       ok: true,
       id,
       domains,
+      peersSynced,
       registeredAt: lastRegistration.at,
     };
   } catch (primaryError) {
